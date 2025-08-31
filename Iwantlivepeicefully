@@ -1,0 +1,563 @@
+-- =====================================================
+-- ROBLOX PET RANDOMIZER SYSTEM - COMPLETE SCRIPT
+-- =====================================================
+-- This is a complete pet randomizer system for Roblox
+-- Copy sections to their appropriate locations in Roblox Studio
+-- =====================================================
+
+-- =====================================================
+-- SECTION 1: SERVER SCRIPT SERVICE
+-- Place this in ServerScriptService as "PetSystem"
+-- =====================================================
+
+--[[
+-- Pet Randomizer System - Server Side
+-- Handles pet generation, rarity calculations, and data management
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local DataStoreService = game:GetService("DataStoreService")
+local RunService = game:GetService("RunService")
+
+-- Create RemoteEvents folder
+local remoteEventsFolder = ReplicatedStorage:FindFirstChild("RemoteEvents")
+if not remoteEventsFolder then
+    remoteEventsFolder = Instance.new("Folder")
+    remoteEventsFolder.Name = "RemoteEvents"
+    remoteEventsFolder.Parent = ReplicatedStorage
+end
+
+-- Create Remote Events
+local function createRemoteEvent(name)
+    local event = remoteEventsFolder:FindFirstChild(name)
+    if not event then
+        event = Instance.new("RemoteEvent")
+        event.Name = name
+        event.Parent = remoteEventsFolder
+    end
+    return event
+end
+
+-- Remote Events
+local OpenEgg = createRemoteEvent("OpenEgg")
+local EggOpenResult = createRemoteEvent("EggOpenResult")
+local SendPlayerData = createRemoteEvent("SendPlayerData")
+local RequestPlayerData = createRemoteEvent("RequestPlayerData")
+local GetInventory = createRemoteEvent("GetInventory")
+local InventoryData = createRemoteEvent("InventoryData")
+local SellPet = createRemoteEvent("SellPet")
+local SellResult = createRemoteEvent("SellResult")
+
+-- Data Store
+local PetDataStore = DataStoreService:GetDataStore("PlayerPets_v1")
+
+-- Player data cache
+local playerData = {}
+
+-- Rarity weights (lower = rarer)
+local RARITY_WEIGHTS = {
+    Common = 1000,      -- 50% chance
+    Uncommon = 600,     -- 30% chance
+    Rare = 300,         -- 15% chance
+    Epic = 80,          -- 4% chance
+    Legendary = 20      -- 1% chance
+}
+
+-- Pet database
+local PET_DATABASE = {
+    Common = {
+        {id = "dog_001", name = "Friendly Dog", description = "A loyal companion", value = 10, color = Color3.new(0.7, 0.7, 0.7)},
+        {id = "cat_001", name = "House Cat", description = "An independent feline", value = 12, color = Color3.new(0.8, 0.6, 0.4)},
+        {id = "rabbit_001", name = "Cotton Rabbit", description = "A fluffy bunny", value = 15, color = Color3.new(0.9, 0.9, 0.9)},
+        {id = "bird_001", name = "Chirpy Bird", description = "A small singing bird", value = 8, color = Color3.new(0.3, 0.7, 0.9)},
+        {id = "hamster_001", name = "Pocket Hamster", description = "A tiny hamster", value = 6, color = Color3.new(0.8, 0.7, 0.5)}
+    },
+    Uncommon = {
+        {id = "wolf_001", name = "Gray Wolf", description = "A noble wolf", value = 35, color = Color3.new(0.4, 0.4, 0.5)},
+        {id = "fox_001", name = "Red Fox", description = "A clever fox", value = 40, color = Color3.new(0.9, 0.4, 0.2)},
+        {id = "panda_001", name = "Bamboo Panda", description = "A cuddly panda", value = 45, color = Color3.new(0.9, 0.9, 0.9)},
+        {id = "owl_001", name = "Wise Owl", description = "An intelligent owl", value = 38, color = Color3.new(0.6, 0.4, 0.2)}
+    },
+    Rare = {
+        {id = "lion_001", name = "Golden Lion", description = "King of beasts", value = 100, color = Color3.new(1, 0.8, 0.2)},
+        {id = "tiger_001", name = "Bengal Tiger", description = "A fierce tiger", value = 110, color = Color3.new(1, 0.5, 0.1)},
+        {id = "eagle_001", name = "Golden Eagle", description = "A majestic eagle", value = 95, color = Color3.new(0.7, 0.5, 0.2)},
+        {id = "bear_001", name = "Grizzly Bear", description = "A powerful bear", value = 120, color = Color3.new(0.4, 0.3, 0.2)}
+    },
+    Epic = {
+        {id = "unicorn_001", name = "Crystal Unicorn", description = "A magical unicorn", value = 300, color = Color3.new(0.9, 0.7, 1)},
+        {id = "phoenix_001", name = "Fire Phoenix", description = "A legendary bird", value = 350, color = Color3.new(1, 0.3, 0.1)},
+        {id = "dragon_small_001", name = "Baby Dragon", description = "A young dragon", value = 280, color = Color3.new(0.2, 0.7, 0.3)}
+    },
+    Legendary = {
+        {id = "dragon_ancient_001", name = "Ancient Dragon", description = "An ancient dragon", value = 1000, color = Color3.new(0.8, 0.1, 0.8)},
+        {id = "cosmic_wolf_001", name = "Cosmic Wolf", description = "A wolf of stars", value = 1200, color = Color3.new(0.1, 0.1, 0.8)},
+        {id = "phoenix_eternal_001", name = "Eternal Phoenix", description = "An immortal phoenix", value = 1500, color = Color3.new(1, 0.7, 0.1)}
+    }
+}
+
+-- Get pets by rarity
+local function getPetsByRarity(rarity)
+    return PET_DATABASE[rarity] or {}
+end
+
+-- Calculate weighted random pet selection
+local function getRandomPet()
+    local totalWeight = 0
+    
+    -- Calculate total weight
+    for _, weight in pairs(RARITY_WEIGHTS) do
+        totalWeight = totalWeight + weight
+    end
+    
+    -- Generate random number
+    local random = math.random() * totalWeight
+    local currentWeight = 0
+    
+    -- Select rarity based on weight
+    for rarity, weight in pairs(RARITY_WEIGHTS) do
+        currentWeight = currentWeight + weight
+        if random <= currentWeight then
+            -- Get random pet from selected rarity
+            local petsOfRarity = getPetsByRarity(rarity)
+            if #petsOfRarity > 0 then
+                local selectedPet = petsOfRarity[math.random(1, #petsOfRarity)]
+                return {
+                    id = selectedPet.id,
+                    name = selectedPet.name,
+                    rarity = rarity,
+                    description = selectedPet.description,
+                    value = selectedPet.value,
+                    color = selectedPet.color,
+                    timestamp = os.time()
+                }
+            end
+        end
+    end
+    
+    -- Fallback to common pet
+    local commonPets = getPetsByRarity("Common")
+    local fallbackPet = commonPets[math.random(1, #commonPets)]
+    return {
+        id = fallbackPet.id,
+        name = fallbackPet.name,
+        rarity = "Common",
+        description = fallbackPet.description,
+        value = fallbackPet.value,
+        color = fallbackPet.color,
+        timestamp = os.time()
+    }
+end
+
+-- Initialize player data when they join
+local function onPlayerAdded(player)
+    local success, data = pcall(function()
+        return PetDataStore:GetAsync(player.UserId .. "_pets")
+    end)
+    
+    if success and data then
+        playerData[player.UserId] = data
+    else
+        -- Initialize new player data
+        playerData[player.UserId] = {
+            pets = {},
+            eggs = 5, -- Starting eggs
+            coins = 100
+        }
+    end
+    
+    -- Send initial data to client
+    SendPlayerData:FireClient(player, playerData[player.UserId])
+end
+
+-- Save player data when they leave
+local function onPlayerRemoving(player)
+    local data = playerData[player.UserId]
+    if data then
+        local success, errorMessage = pcall(function()
+            PetDataStore:SetAsync(player.UserId .. "_pets", data)
+        end)
+        
+        if not success then
+            warn("Failed to save data for player " .. player.Name .. ": " .. errorMessage)
+        end
+    end
+    
+    playerData[player.UserId] = nil
+end
+
+-- Handle egg opening request
+local function onOpenEgg(player)
+    local data = playerData[player.UserId]
+    if not data then
+        EggOpenResult:FireClient(player, {success = false, error = "Player data not found"})
+        return
+    end
+    
+    if data.eggs <= 0 then
+        EggOpenResult:FireClient(player, {success = false, error = "No eggs available"})
+        return
+    end
+    
+    -- Deduct egg
+    data.eggs = data.eggs - 1
+    
+    -- Generate random pet
+    local newPet = getRandomPet()
+    
+    -- Add pet to inventory
+    table.insert(data.pets, newPet)
+    
+    -- Send result to client
+    EggOpenResult:FireClient(player, {
+        success = true, 
+        pet = newPet, 
+        remainingEggs = data.eggs,
+        totalPets = #data.pets
+    })
+    
+    -- Update client data
+    SendPlayerData:FireClient(player, data)
+end
+
+-- Handle get pet inventory request
+local function onGetInventory(player)
+    local data = playerData[player.UserId]
+    if data then
+        InventoryData:FireClient(player, data.pets)
+    else
+        InventoryData:FireClient(player, {})
+    end
+end
+
+-- Handle sell pet request
+local function onSellPet(player, petIndex)
+    local data = playerData[player.UserId]
+    if not data or not data.pets[petIndex] then
+        SellResult:FireClient(player, {success = false, error = "Pet not found"})
+        return
+    end
+    
+    local pet = data.pets[petIndex]
+    local sellValue = math.floor(pet.value * 0.5) -- Sell for 50% of value
+    
+    -- Add coins and remove pet
+    data.coins = data.coins + sellValue
+    table.remove(data.pets, petIndex)
+    
+    SellResult:FireClient(player, {
+        success = true, 
+        coinsEarned = sellValue, 
+        totalCoins = data.coins,
+        petSold = pet.name
+    })
+    
+    -- Update client data
+    SendPlayerData:FireClient(player, data)
+end
+
+-- Handle request player data
+local function onRequestPlayerData(player)
+    local data = playerData[player.UserId]
+    if data then
+        SendPlayerData:FireClient(player, data)
+    end
+end
+
+-- Connect events
+OpenEgg.OnServerEvent:Connect(onOpenEgg)
+GetInventory.OnServerEvent:Connect(onGetInventory)
+SellPet.OnServerEvent:Connect(onSellPet)
+RequestPlayerData.OnServerEvent:Connect(onRequestPlayerData)
+
+-- Connect player events
+Players.PlayerAdded:Connect(onPlayerAdded)
+Players.PlayerRemoving:Connect(onPlayerRemoving)
+
+-- Auto-save every 5 minutes
+spawn(function()
+    while true do
+        wait(300) -- 5 minutes
+        for playerId, data in pairs(playerData) do
+            local player = Players:GetPlayerByUserId(playerId)
+            if player then
+                pcall(function()
+                    PetDataStore:SetAsync(playerId .. "_pets", data)
+                end)
+            end
+        end
+    end
+end)
+
+print("Pet Randomizer System initialized successfully")
+--]]
+
+-- =====================================================
+-- SECTION 2: STARTER PLAYER SCRIPTS
+-- Place this in StarterPlayerScripts as "PetRandomizerClient"
+-- =====================================================
+
+--[[
+-- Pet Randomizer Client - Handles client-side logic and UI interactions
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local SoundService = game:GetService("SoundService")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+-- Wait for RemoteEvents
+local remoteEventsFolder = ReplicatedStorage:WaitForChild("RemoteEvents")
+local OpenEgg = remoteEventsFolder:WaitForChild("OpenEgg")
+local EggOpenResult = remoteEventsFolder:WaitForChild("EggOpenResult")
+local SendPlayerData = remoteEventsFolder:WaitForChild("SendPlayerData")
+local RequestPlayerData = remoteEventsFolder:WaitForChild("RequestPlayerData")
+local GetInventory = remoteEventsFolder:WaitForChild("GetInventory")
+local InventoryData = remoteEventsFolder:WaitForChild("InventoryData")
+local SellPet = remoteEventsFolder:WaitForChild("SellPet")
+local SellResult = remoteEventsFolder:WaitForChild("SellResult")
+
+-- Client data
+local clientData = {
+    pets = {},
+    eggs = 0,
+    coins = 0,
+    isEggOpening = false
+}
+
+-- UI References
+local mainGui = nil
+local eggButton = nil
+local inventoryButton = nil
+local eggCountLabel = nil
+local coinCountLabel = nil
+local inventoryFrame = nil
+
+-- Rarity colors
+local RARITY_COLORS = {
+    Common = Color3.new(0.7, 0.7, 0.7),
+    Uncommon = Color3.new(0.2, 0.8, 0.2),
+    Rare = Color3.new(0.2, 0.4, 1),
+    Epic = Color3.new(0.6, 0.2, 0.8),
+    Legendary = Color3.new(1, 0.8, 0.2)
+}
+
+-- Create main UI
+local function createUI()
+    -- Main ScreenGui
+    mainGui = Instance.new("ScreenGui")
+    mainGui.Name = "PetRandomizerGui"
+    mainGui.Parent = playerGui
+    mainGui.ResetOnSpawn = false
+    
+    -- Main Frame
+    local mainFrame = Instance.new("Frame")
+    mainFrame.Name = "MainFrame"
+    mainFrame.Size = UDim2.new(0, 400, 0, 600)
+    mainFrame.Position = UDim2.new(0.5, -200, 0.5, -300)
+    mainFrame.BackgroundColor3 = Color3.new(0.1, 0.1, 0.15)
+    mainFrame.BorderSizePixel = 0
+    mainFrame.Parent = mainGui
+    
+    -- Add corner radius
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 12)
+    corner.Parent = mainFrame
+    
+    -- Title
+    local title = Instance.new("TextLabel")
+    title.Name = "Title"
+    title.Size = UDim2.new(1, 0, 0, 50)
+    title.Position = UDim2.new(0, 0, 0, 0)
+    title.BackgroundTransparency = 1
+    title.Text = "ðŸ¥š Pet Randomizer"
+    title.TextColor3 = Color3.new(1, 1, 1)
+    title.TextScaled = true
+    title.Font = Enum.Font.SourceSansBold
+    title.Parent = mainFrame
+    
+    -- Stats Frame
+    local statsFrame = Instance.new("Frame")
+    statsFrame.Name = "StatsFrame"
+    statsFrame.Size = UDim2.new(1, -20, 0, 80)
+    statsFrame.Position = UDim2.new(0, 10, 0, 60)
+    statsFrame.BackgroundColor3 = Color3.new(0.15, 0.15, 0.2)
+    statsFrame.BorderSizePixel = 0
+    statsFrame.Parent = mainFrame
+    
+    local statsCorner = Instance.new("UICorner")
+    statsCorner.CornerRadius = UDim.new(0, 8)
+    statsCorner.Parent = statsFrame
+    
+    -- Eggs count
+    eggCountLabel = Instance.new("TextLabel")
+    eggCountLabel.Name = "EggCount"
+    eggCountLabel.Size = UDim2.new(0.5, -5, 1, 0)
+    eggCountLabel.Position = UDim2.new(0, 0, 0, 0)
+    eggCountLabel.BackgroundTransparency = 1
+    eggCountLabel.Text = "ðŸ¥š Eggs: 0"
+    eggCountLabel.TextColor3 = Color3.new(1, 1, 1)
+    eggCountLabel.TextScaled = true
+    eggCountLabel.Font = Enum.Font.SourceSans
+    eggCountLabel.Parent = statsFrame
+    
+    -- Coins count  
+    coinCountLabel = Instance.new("TextLabel")
+    coinCountLabel.Name = "CoinCount"
+    coinCountLabel.Size = UDim2.new(0.5, -5, 1, 0)
+    coinCountLabel.Position = UDim2.new(0.5, 5, 0, 0)
+    coinCountLabel.BackgroundTransparency = 1
+    coinCountLabel.Text = "ðŸ’° Coins: 0"
+    coinCountLabel.TextColor3 = Color3.new(1, 1, 1)
+    coinCountLabel.TextScaled = true
+    coinCountLabel.Font = Enum.Font.SourceSans
+    coinCountLabel.Parent = statsFrame
+    
+    -- Egg Opening Section
+    local eggFrame = Instance.new("Frame")
+    eggFrame.Name = "EggFrame"
+    eggFrame.Size = UDim2.new(1, -20, 0, 200)
+    eggFrame.Position = UDim2.new(0, 10, 0, 160)
+    eggFrame.BackgroundColor3 = Color3.new(0.2, 0.2, 0.25)
+    eggFrame.BorderSizePixel = 0
+    eggFrame.Parent = mainFrame
+    
+    local eggCorner = Instance.new("UICorner")
+    eggCorner.CornerRadius = UDim.new(0, 8)
+    eggCorner.Parent = eggFrame
+    
+    -- Egg Button
+    eggButton = Instance.new("TextButton")
+    eggButton.Name = "EggButton"
+    eggButton.Size = UDim2.new(0, 120, 0, 120)
+    eggButton.Position = UDim2.new(0.5, -60, 0.5, -60)
+    eggButton.BackgroundColor3 = Color3.new(0.9, 0.8, 0.7)
+    eggButton.Text = "ðŸ¥š"
+    eggButton.TextColor3 = Color3.new(0.4, 0.3, 0.2)
+    eggButton.TextScaled = true
+    eggButton.Font = Enum.Font.SourceSansBold
+    eggButton.BorderSizePixel = 0
+    eggButton.Parent = eggFrame
+    
+    local eggButtonCorner = Instance.new("UICorner")
+    eggButtonCorner.CornerRadius = UDim.new(1, 0)
+    eggButtonCorner.Parent = eggButton
+    
+    -- Action Buttons Frame
+    local buttonsFrame = Instance.new("Frame")
+    buttonsFrame.Name = "ButtonsFrame"
+    buttonsFrame.Size = UDim2.new(1, -20, 0, 120)
+    buttonsFrame.Position = UDim2.new(0, 10, 0, 380)
+    buttonsFrame.BackgroundTransparency = 1
+    buttonsFrame.Parent = mainFrame
+    
+    -- Inventory Button
+    inventoryButton = Instance.new("TextButton")
+    inventoryButton.Name = "InventoryButton"
+    inventoryButton.Size = UDim2.new(1, 0, 0, 50)
+    inventoryButton.Position = UDim2.new(0, 0, 0, 0)
+    inventoryButton.BackgroundColor3 = Color3.new(0.2, 0.6, 1)
+    inventoryButton.Text = "ðŸ“¦ View Inventory"
+    inventoryButton.TextColor3 = Color3.new(1, 1, 1)
+    inventoryButton.TextScaled = true
+    inventoryButton.Font = Enum.Font.SourceSansBold
+    inventoryButton.BorderSizePixel = 0
+    inventoryButton.Parent = buttonsFrame
+    
+    local invCorner = Instance.new("UICorner")
+    invCorner.CornerRadius = UDim.new(0, 8)
+    invCorner.Parent = inventoryButton
+    
+    -- Create inventory frame
+    createInventoryFrame()
+    
+    -- Make GUI draggable
+    makeDraggable(mainFrame)
+end
+
+-- Create inventory frame
+local function createInventoryFrame()
+    inventoryFrame = Instance.new("Frame")
+    inventoryFrame.Name = "InventoryFrame"
+    inventoryFrame.Size = UDim2.new(0, 500, 0, 400)
+    inventoryFrame.Position = UDim2.new(0.5, -250, 0.5, -200)
+    inventoryFrame.BackgroundColor3 = Color3.new(0.1, 0.1, 0.15)
+    inventoryFrame.BorderSizePixel = 0
+    inventoryFrame.Visible = false
+    inventoryFrame.Parent = mainGui
+    
+    local invCorner = Instance.new("UICorner")
+    invCorner.CornerRadius = UDim.new(0, 12)
+    invCorner.Parent = inventoryFrame
+    
+    -- Inventory title
+    local invTitle = Instance.new("TextLabel")
+    invTitle.Name = "Title"
+    invTitle.Size = UDim2.new(1, -50, 0, 40)
+    invTitle.Position = UDim2.new(0, 10, 0, 10)
+    invTitle.BackgroundTransparency = 1
+    invTitle.Text = "ðŸ“¦ Pet Inventory"
+    invTitle.TextColor3 = Color3.new(1, 1, 1)
+    invTitle.TextScaled = true
+    invTitle.Font = Enum.Font.SourceSansBold
+    invTitle.TextXAlignment = Enum.TextXAlignment.Left
+    invTitle.Parent = inventoryFrame
+    
+    -- Close button
+    local closeButton = Instance.new("TextButton")
+    closeButton.Name = "CloseButton"
+    closeButton.Size = UDim2.new(0, 30, 0, 30)
+    closeButton.Position = UDim2.new(1, -40, 0, 10)
+    closeButton.BackgroundColor3 = Color3.new(0.8, 0.2, 0.2)
+    closeButton.Text = "âœ•"
+    closeButton.TextColor3 = Color3.new(1, 1, 1)
+    closeButton.TextScaled = true
+    closeButton.Font = Enum.Font.SourceSansBold
+    closeButton.BorderSizePixel = 0
+    closeButton.Parent = inventoryFrame
+    
+    local closeCorner = Instance.new("UICorner")
+    closeCorner.CornerRadius = UDim.new(1, 0)
+    closeCorner.Parent = closeButton
+    
+    -- Scrolling frame for pets
+    local scrollFrame = Instance.new("ScrollingFrame")
+    scrollFrame.Name = "PetScrollFrame"
+    scrollFrame.Size = UDim2.new(1, -20, 1, -70)
+    scrollFrame.Position = UDim2.new(0, 10, 0, 50)
+    scrollFrame.BackgroundColor3 = Color3.new(0.15, 0.15, 0.2)
+    scrollFrame.BorderSizePixel = 0
+    scrollFrame.ScrollBarThickness = 8
+    scrollFrame.CanvasSize = UDim2.new(0, 0, 0, 0)
+    scrollFrame.Parent = inventoryFrame
+    
+    local scrollCorner = Instance.new("UICorner")
+    scrollCorner.CornerRadius = UDim.new(0, 8)
+    scrollCorner.Parent = scrollFrame
+    
+    -- Grid layout for pets
+    local gridLayout = Instance.new("UIGridLayout")
+    gridLayout.CellSize = UDim2.new(0, 90, 0, 110)
+    gridLayout.CellPadding = UDim2.new(0, 5, 0, 5)
+    gridLayout.Parent = scrollFrame
+    
+    -- Close inventory event
+    closeButton.MouseButton1Click:Connect(function()
+        inventoryFrame.Visible = false
+    end)
+end
+
+-- Make frame draggable
+local function makeDraggable(frame)
+    local dragging = false
+    local dragStart = nil
+    local startPos = nil
+    
+    frame.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then
+            dragging = true
+            dragStart = input.Position
+            startPos = fra
